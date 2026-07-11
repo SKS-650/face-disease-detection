@@ -2,6 +2,19 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+
+# ── Load secrets.env FIRST so every service module gets the env vars ──────────
+import os
+from dotenv import load_dotenv
+_env_candidates = [
+    os.path.join(os.path.dirname(__file__), "..", "..", "config", "secrets.env"),
+    os.path.join(os.path.dirname(__file__), "..", "..", "config", ".env"),
+]
+for _env in _env_candidates:
+    if os.path.exists(_env):
+        load_dotenv(_env, override=True)
+        break
+
 from app.database.database import initialize_database_matrix
 
 from app.backend.routes import (

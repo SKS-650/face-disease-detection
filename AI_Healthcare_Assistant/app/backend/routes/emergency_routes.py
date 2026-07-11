@@ -21,11 +21,18 @@ from app.backend.services.emergency_service import EmergencyDetectionEngine
 
 router = APIRouter()
 
-# Singleton engine (loads rules.json + pkl model at startup)
-_engine = EmergencyDetectionEngine(
-    rules_path=os.path.join(_project_root, "models", "emergency_detection", "rules.json"),
-    model_path=os.path.join(_project_root, "models", "emergency_detection", "emergency_model.pkl"),
-)
+# Singleton engine — paths may not exist yet; EmergencyDetectionEngine handles that gracefully
+def _make_engine():
+    rules = os.path.join(_project_root, "models", "emergency_detection", "rules.json")
+    model = os.path.join(_project_root, "models", "emergency_detection", "emergency_model.pkl")
+    try:
+        return EmergencyDetectionEngine(rules_path=rules, model_path=model)
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning(f"Emergency engine init warning: {exc}")
+        return EmergencyDetectionEngine()  # uses embedded fallback rules
+
+_engine = _make_engine()
 
 
 # ── Request/Response schemas ─────────────────────────────────────────────────

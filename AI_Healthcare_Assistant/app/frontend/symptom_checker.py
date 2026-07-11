@@ -1,187 +1,325 @@
-# Symptom Checker — redesigned with global theme
-import os, sys
-import streamlit as st
+"""
+🩺 AI Symptom Checker — Random Forest disease prediction with offline fallback.
+"""
+import os
+import sys
 import requests
+import streamlit as st
 
-_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if _root not in sys.path:
-    sys.path.insert(0, _root)
+_frontend_dir = os.path.dirname(os.path.abspath(__file__))
+if _frontend_dir not in sys.path:
+    sys.path.insert(0, _frontend_dir)
 
 from styles import inject_global_css
+
 inject_global_css()
 
 BACKEND_URL = "http://localhost:8000/api/v1/disease"
 
-COMMON_SYMPTOMS = [
-    "Fever", "Cough", "Headache", "Fatigue", "Body Ache",
-    "Nausea", "Vomiting", "Diarrhea", "Shortness of Breath", "Loss of Smell",
-]
-
-SEVERITY_CONFIG = {
-    "High":   ("#FEE2E2", "#DC2626", "🔴", "badge-red"),
-    "Medium": ("#FEF9C3", "#B45309", "🟡", "badge-yellow"),
-    "Low":    ("#D1FAE5", "#065F46", "🟢", "badge-green"),
+# ── Symptom catalogue ─────────────────────────────────────────────────────────
+SYMPTOMS_BY_CATEGORY = {
+    "🌡️ Fever & Temperature": [
+        "Fever", "High Fever (>39°C)", "Chills", "Night Sweats",
+    ],
+    "😮‍💨 Respiratory": [
+        "Cough", "Dry Cough", "Shortness of Breath", "Chest Pain", "Wheezing",
+    ],
+    "🤕 Pain & Aches": [
+        "Headache", "Body Ache", "Muscle Pain", "Joint Pain", "Back Pain",
+    ],
+    "🤢 Digestive": [
+        "Nausea", "Vomiting", "Diarrhea", "Stomach Pain", "Loss of Appetite",
+    ],
+    "😴 General": [
+        "Fatigue", "Weakness", "Dizziness", "Loss of Smell", "Loss of Taste",
+    ],
+    "🔴 Serious Signs": [
+        "Rash or Skin Lesion", "Swollen Lymph Nodes", "Jaundice (Yellow Eyes)",
+        "Blood in Stool", "Difficulty Swallowing",
+    ],
 }
+ALL_SYMPTOMS = [s for syms in SYMPTOMS_BY_CATEGORY.values() for s in syms]
+
+SEVERITY_CFG = {
+    "High":   {"bg": "#FFF1F2", "border": "#E11D48", "icon": "🔴", "badge": "badge-rose",   "bar": "bar-rose"},
+    "Medium": {"bg": "#FFFBEB", "border": "#D97706", "icon": "🟡", "badge": "badge-amber",  "bar": "bar-amber"},
+    "Low":    {"bg": "#ECFDF5", "border": "#059669", "icon": "🟢", "badge": "badge-emerald","bar": "bar-emerald"},
+}
+
+# ── Offline fallback ──────────────────────────────────────────────────────────
+def run_local_fallback(symptoms: list) -> dict:
+    symptom_set = set(symptoms)
+    if "Chest Pain" in symptom_set or ("Shortness of Breath" in symptom_set and "Fever" in symptom_set):
+        return {
+            "condition": "Respiratory Infection",
+            "confidence": 0.72, "severity": "High",
+            "recommendations": [
+                "🏥 Visit the nearest health post immediately.",
+                "💧 Monitor oxygen saturation and breathing rate.",
+                "📵 Avoid exertion and crowded spaces.",
+            ],
+        }
+    if "Fever" in symptom_set and ("Chills" in symptom_set or "Night Sweats" in symptom_set):
+        return {
+            "condition": "Malaria / Typhoid (Suspected)",
+            "confidence": 0.68, "severity": "High",
+            "recommendations": [
+                "🏥 Visit health post for rapid diagnostic test.",
+                "💧 Drink ORS and stay hydrated.",
+                "🦟 Use mosquito nets and repellents.",
+            ],
+        }
+    if any(s in symptom_set for s in ["Nausea", "Vomiting", "Diarrhea"]):
+        return {
+            "condition": "Gastroenteritis",
+            "confidence": 0.70, "severity": "Medium",
+            "recommendations": [
+                "💧 Drink ORS (Jeevan Jal) every 15 minutes.",
+                "🍌 Eat bland foods: rice, banana, boiled potato.",
+                "🚫 Avoid dairy, fried or spicy food.",
+            ],
+        }
+    if "Headache" in symptom_set and "Nausea" in symptom_set:
+        return {
+            "condition": "Migraine",
+            "confidence": 0.65, "severity": "Medium",
+            "recommendations": [
+                "🌑 Rest in a quiet, dark room.",
+                "🧊 Apply cold compress to forehead.",
+                "💊 Paracetamol can help mild pain.",
+            ],
+        }
+    return {
+        "condition": "Viral Syndrome / Influenza",
+        "confidence": 0.68, "severity": "Medium",
+        "recommendations": [
+            "🛌 Rest and drink plenty of warm fluids.",
+            "🌡️ Take Paracetamol if temperature > 38°C.",
+            "🏥 Consult health post if symptoms worsen after 48 hours.",
+        ],
+    }
+
 
 # ── Hero ──────────────────────────────────────────────────────────────────────
 st.markdown("""
-<div class="hs-hero" style="padding:32px 36px">
-  <h1 style="font-size:1.9rem;margin:0 0 8px">🩺 AI Symptom Checker</h1>
-  <p style="margin:0;opacity:.85">
-    Select your symptoms — our Random Forest model predicts possible conditions
-    and gives actionable, localised guidance.
-  </p>
+<div class="hs-hero" style="padding:36px 40px;">
+  <div class="hs-hero-badge">🩺 &nbsp;AI Diagnostics</div>
+  <h1>🩺 AI Symptom Checker</h1>
+  <p>Select your symptoms — our AI model predicts possible conditions<br>
+  and gives actionable, localised guidance in seconds. 🇳🇵</p>
 </div>
 """, unsafe_allow_html=True)
 
+# ── Tabs: Simple | Advanced ───────────────────────────────────────────────────
+tab_simple, tab_advanced = st.tabs(["⚡ Quick Select", "🔍 Browse by Category"])
 
-def run_local_fallback(symptoms):
-    if "Shortness of Breath" in symptoms or ("Cough" in symptoms and "Fever" in symptoms):
-        return {"condition": "Respiratory Infection", "confidence": 0.72, "severity": "High",
-                "recommendations": ["Monitor oxygen levels.", "Visit nearest health post immediately."]}
-    if any(s in symptoms for s in ["Nausea", "Vomiting", "Diarrhea"]):
-        return {"condition": "Gastroenteritis", "confidence": 0.70, "severity": "Medium",
-                "recommendations": ["Drink ORS (Jeevan Jal).", "Avoid solid food for 6 hours."]}
-    if "Headache" in symptoms and "Nausea" in symptoms:
-        return {"condition": "Migraine", "confidence": 0.65, "severity": "Low",
-                "recommendations": ["Rest in a dark room.", "Apply cold compress to forehead."]}
-    return {"condition": "Influenza / Viral Syndrome", "confidence": 0.68, "severity": "Medium",
-            "recommendations": ["Rest and hydrate.", "Take Paracetamol if fever > 38°C.",
-                                 "See health post if symptoms worsen after 48 h."]}
+selected_symptoms = []
 
+with tab_simple:
+    st.markdown("""
+    <div class="alert-info" style="margin-bottom:16px;">
+      <b>💡 Quick Tip:</b> Select all symptoms you are experiencing right now.
+      The more you select, the more accurate the prediction.
+    </div>
+    """, unsafe_allow_html=True)
+    # Show a flat multiselect of all symptoms
+    selected_simple = st.multiselect(
+        "Select all symptoms that apply:",
+        ALL_SYMPTOMS,
+        placeholder="🔍 Search or choose symptoms…",
+        label_visibility="collapsed",
+    )
+    selected_symptoms = selected_simple
 
-# ── Two-column layout ─────────────────────────────────────────────────────────
+with tab_advanced:
+    st.markdown("""
+    <div class="alert-info" style="margin-bottom:16px;">
+      <b>🔍 Browse by category</b> to find specific symptoms.
+    </div>
+    """, unsafe_allow_html=True)
+    advanced_selected = []
+    cat_cols = st.columns(2)
+    for i, (category, syms) in enumerate(SYMPTOMS_BY_CATEGORY.items()):
+        with cat_cols[i % 2]:
+            st.markdown(f"""
+            <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;
+                        padding:14px 16px;margin-bottom:12px;">
+              <div style="font-weight:700;font-size:.9rem;color:#334155;margin-bottom:10px;">
+                {category}
+              </div>
+            """, unsafe_allow_html=True)
+            for sym in syms:
+                if st.checkbox(sym, key=f"adv_{sym}"):
+                    advanced_selected.append(sym)
+            st.markdown("</div>", unsafe_allow_html=True)
+    if advanced_selected:
+        selected_symptoms = list(set(selected_symptoms + advanced_selected))
+
+# ── Show selected chips ───────────────────────────────────────────────────────
+if selected_symptoms:
+    chips = " ".join(
+        f'<span class="badge badge-sky" style="margin:3px 4px 3px 0;">{s}</span>'
+        for s in selected_symptoms
+    )
+    st.markdown(f"""
+    <div class="hs-card hs-card-grad-sky" style="padding:14px 18px;">
+      <div style="font-weight:700;font-size:.85rem;color:#0EA5E9;margin-bottom:8px;">
+        ✅ {len(selected_symptoms)} Symptom(s) Selected
+      </div>
+      <div>{chips}</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+# ── Input row ─────────────────────────────────────────────────────────────────
 left, right = st.columns([3, 2], gap="large")
 
 with left:
-    st.markdown('<p class="hs-section-title">📋 Enter Symptoms</p>', unsafe_allow_html=True)
-
-    selected = st.multiselect(
-        "Select all that apply:",
-        COMMON_SYMPTOMS,
-        placeholder="Choose symptoms…",
-    )
-
-    # Visual chip display
-    if selected:
-        chips = "".join(
-            f'<span class="badge badge-blue" style="margin:3px 4px 3px 0">{s}</span>'
-            for s in selected
-        )
-        st.markdown(f"<div style='margin:4px 0 12px'>{chips}</div>", unsafe_allow_html=True)
-
     notes = st.text_area(
-        "Additional description (optional):",
-        placeholder="e.g., Chills during the night, pain worsens in the morning…",
-        height=90,
+        "📝 Additional notes (optional):",
+        placeholder="e.g., Chills started 2 days ago, pain worsens at night, rash spreading…",
+        height=80,
     )
-    lang = st.radio(
-        "Response language:",
-        ["🇬🇧 English", "🇳🇵 Nepali"],
-        horizontal=True,
-    )
+    lang_col, btn_col = st.columns([1, 1])
+    with lang_col:
+        lang = st.radio(
+            "Response language:",
+            ["🇬🇧 English", "🇳🇵 Nepali"],
+            horizontal=True,
+            label_visibility="collapsed",
+        )
+    with btn_col:
+        analyze_btn = st.button(
+            "🔍 Analyze Symptoms",
+            type="primary",
+            use_container_width=True,
+            disabled=len(selected_symptoms) == 0,
+        )
 
-    analyze_btn = st.button("🔍 Analyze Symptoms", type="primary", use_container_width=True)
+    if not selected_symptoms:
+        st.markdown("""
+        <div style="color:#94A3B8;font-size:.82rem;margin-top:4px;">
+          ☝️ Select at least one symptom above to enable analysis.
+        </div>
+        """, unsafe_allow_html=True)
 
-    if analyze_btn:
-        if not selected:
-            st.warning("⚠️ Please select at least one symptom.")
-        else:
-            with st.spinner("Running diagnostic analysis…"):
-                payload = {
-                    "symptoms": selected,
-                    "notes": notes,
-                    "language": "np" if "Nepali" in lang else "en",
-                }
-                data = None
-                try:
-                    resp = requests.post(f"{BACKEND_URL}/predict", json=payload, timeout=8)
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        st.success("✅ Analysis complete — saved to Health History.")
-                    else:
-                        st.warning(f"Backend error {resp.status_code}. Using offline fallback.")
-                except requests.exceptions.ConnectionError:
-                    st.warning("Backend offline — using local fallback.")
+    if analyze_btn and selected_symptoms:
+        with st.spinner("🧠 Running diagnostic analysis…"):
+            payload = {
+                "symptoms": selected_symptoms,
+                "notes": notes,
+                "language": "np" if "Nepali" in lang else "en",
+            }
+            data = None
+            try:
+                resp = requests.post(f"{BACKEND_URL}/predict", json=payload, timeout=8)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    st.toast("✅ Analysis complete — saved to Health History!", icon="✅")
+                else:
+                    st.warning(f"⚠️ Backend returned {resp.status_code}. Using offline fallback.")
+            except requests.exceptions.ConnectionError:
+                st.info("📴 Backend offline — using local analysis engine.")
 
-                st.session_state["symptom_result"] = data or run_local_fallback(selected)
-                st.session_state["symptom_selected"] = selected
+            st.session_state["symptom_result"] = data or run_local_fallback(selected_symptoms)
+            st.session_state["symptom_selected"] = selected_symptoms
 
 with right:
-    st.markdown('<p class="hs-section-title">📊 Results</p>', unsafe_allow_html=True)
+    st.markdown('<div class="hs-section" style="margin-top:0;">📊 Results</div>', unsafe_allow_html=True)
 
     if "symptom_result" in st.session_state:
         res = st.session_state["symptom_result"]
-        sev = res["severity"]
-        bg, fg, icon, badge_cls = SEVERITY_CONFIG.get(sev, SEVERITY_CONFIG["Low"])
-        conf_pct = int(res["confidence"] * 100)
+        sev = res.get("severity", "Medium")
+        cfg = SEVERITY_CFG.get(sev, SEVERITY_CFG["Medium"])
+        conf_pct = int(res.get("confidence", 0.7) * 100)
+        condition = res.get("condition", "Unknown")
 
         # Result card
         st.markdown(f"""
-        <div class="hs-card" style="border-left:4px solid {fg}">
-          <div style="font-size:.78rem;color:#64748B;font-weight:600;letter-spacing:.04em;
-                      text-transform:uppercase;margin-bottom:6px">Suspected Condition</div>
-          <div style="font-size:1.35rem;font-weight:700;color:#1E293B;margin-bottom:12px">
-            {res['condition']}
+        <div style="background:{cfg['bg']};border:2px solid {cfg['border']};
+                    border-radius:16px;padding:22px 24px;margin-bottom:14px;">
+          <div style="font-size:.72rem;font-weight:700;color:{cfg['border']};
+                      text-transform:uppercase;letter-spacing:.08em;margin-bottom:8px;">
+            🏥 Suspected Condition
           </div>
-
-          <div style="display:flex;gap:10px;align-items:center;margin-bottom:14px">
-            <span class="badge {badge_cls}">{icon} {sev} Severity</span>
-            <span class="badge badge-blue">Confidence: {conf_pct}%</span>
+          <div style="font-family:'Poppins',sans-serif;font-size:1.4rem;font-weight:800;
+                      color:#0F172A;margin-bottom:14px;line-height:1.2;">
+            {condition}
           </div>
-
-          <div style="margin-bottom:6px;font-size:.82rem;color:#64748B">Confidence</div>
-          <div class="conf-bar-wrap">
-            <div class="conf-bar-fill" style="width:{conf_pct}%;
-              background:{'#EF4444' if sev=='High' else '#F59E0B' if sev=='Medium' else '#10B981'}">
-            </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
+            <span class="badge {cfg['badge']}">{cfg['icon']} {sev} Severity</span>
+            <span class="badge badge-sky">🎯 {conf_pct}% Confidence</span>
+          </div>
+          <div style="font-size:.8rem;color:#64748B;margin-bottom:6px;font-weight:600;">
+            Confidence Level
+          </div>
+          <div class="bar-wrap">
+            <div class="{cfg['bar']}" style="width:{conf_pct}%;"></div>
+          </div>
+          <div style="font-size:.75rem;color:#94A3B8;margin-top:4px;text-align:right;">
+            {conf_pct}%
           </div>
         </div>
         """, unsafe_allow_html=True)
 
         # Recommendations
+        recs = res.get("recommendations", [])
         recs_html = "".join(
-            f'<li style="margin:7px 0;color:#475569;font-size:.9rem">{r}</li>'
-            for r in res["recommendations"]
+            f'<li style="margin:8px 0;color:#334155;font-size:.9rem;line-height:1.5;">{r}</li>'
+            for r in recs
         )
         st.markdown(f"""
-        <div class="hs-card hs-card-primary" style="margin-top:4px">
-          <div style="font-weight:700;color:#1E293B;margin-bottom:10px">📋 Recommended Actions</div>
-          <ul style="margin:0;padding-left:18px">{recs_html}</ul>
+        <div class="hs-card hs-card-grad-sky" style="padding:18px 20px;">
+          <div style="font-family:'Poppins',sans-serif;font-weight:700;color:#0EA5E9;
+                      margin-bottom:12px;">📋 Recommended Actions</div>
+          <ul style="margin:0;padding-left:18px;">{recs_html}</ul>
         </div>
         """, unsafe_allow_html=True)
 
         if sev == "High":
             st.markdown("""
-            <div style="background:#FEE2E2;border:1.5px solid #FCA5A5;border-radius:10px;
-                        padding:14px 16px;margin-top:8px">
-              <b style="color:#DC2626">🚨 High Severity Warning</b><br>
-              <span style="color:#7F1D1D;font-size:.88rem">
-                Please visit the nearest health post or call emergency services
-                immediately: <b>102</b> (Ambulance) · <b>112</b> (Emergency)
+            <div class="alert-critical" style="margin-top:8px;">
+              <b style="color:#E11D48;font-size:.95rem;">🚨 High Severity — Act Now!</b><br>
+              <span style="color:#7F1D1D;font-size:.88rem;">
+                Please visit the nearest health post or call emergency services:<br>
+                📞 <b>102</b> (Ambulance) &nbsp;·&nbsp; 📞 <b>112</b> (National Emergency)
               </span>
             </div>
             """, unsafe_allow_html=True)
     else:
         st.markdown("""
-        <div class="hs-card" style="text-align:center;padding:40px 20px">
-          <div style="font-size:2.5rem;margin-bottom:12px">🩺</div>
-          <div style="color:#64748B;font-size:.95rem">
-            Select symptoms on the left and click<br>
-            <b>Analyze Symptoms</b> to see results here.
+        <div class="hs-card" style="text-align:center;padding:48px 24px;">
+          <div style="font-size:3rem;margin-bottom:14px;">🩺</div>
+          <div style="font-family:'Poppins',sans-serif;font-weight:700;color:#334155;
+                      margin-bottom:8px;">Ready to Analyze</div>
+          <div style="color:#94A3B8;font-size:.9rem;">
+            Select your symptoms above and click<br>
+            <b style="color:#0EA5E9;">🔍 Analyze Symptoms</b>
           </div>
         </div>
         """, unsafe_allow_html=True)
 
-# ── Symptom guide ─────────────────────────────────────────────────────────────
-with st.expander("📖 Common Disease Symptom Guide"):
-    guide_cols = st.columns(2)
+# ── Symptom guide expander ────────────────────────────────────────────────────
+with st.expander("📖 Common Disease Symptom Guide — Nepal"):
     guide = [
-        ("Influenza (Flu)", "Fever, Cough, Body Ache, Fatigue, Headache"),
-        ("Gastroenteritis", "Nausea, Vomiting, Diarrhea, Body Ache"),
-        ("Respiratory Infection", "Cough, Shortness of Breath, Fever, Fatigue"),
-        ("Migraine", "Headache (throbbing), Nausea, Light sensitivity"),
+        ("🦟 Malaria",              "#0D9488", "Cycles of high fever + chills, sweating, body aches. See health post for rapid test."),
+        ("🌡️ Typhoid",              "#0EA5E9", "Persistent fever, headache, weakness, abdominal pain. Widal test needed."),
+        ("💨 Respiratory Infection","#7C3AED", "Cough, shortness of breath, fever, fatigue. Visit health post."),
+        ("🤢 Gastroenteritis",      "#D97706", "Nausea, vomiting, diarrhea, stomach pain. Drink ORS immediately."),
+        ("🤕 Migraine",             "#DB2777", "Throbbing headache, nausea, light/sound sensitivity. Rest in dark room."),
+        ("🦠 Dengue",               "#E11D48", "High fever, severe body aches, rash, pain behind eyes. Hospital needed."),
     ]
-    for i, (dis, syms) in enumerate(guide):
-        with guide_cols[i % 2]:
-            st.markdown(f"**{dis}**  \n*{syms}*")
+    gcols = st.columns(3)
+    for i, (disease, color, tips) in enumerate(guide):
+        with gcols[i % 3]:
+            st.markdown(f"""
+            <div style="background:#fff;border:1px solid #E2E8F0;border-left:4px solid {color};
+                        border-radius:10px;padding:14px 16px;margin-bottom:10px;">
+              <div style="font-weight:700;color:{color};margin-bottom:6px;font-size:.9rem;">
+                {disease}
+              </div>
+              <div style="color:#475569;font-size:.82rem;line-height:1.5;">{tips}</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+# ── Footer ────────────────────────────────────────────────────────────────────
+st.markdown('<div class="hs-footer">🔒 Analysis runs locally — your data never leaves this device.</div>', unsafe_allow_html=True)

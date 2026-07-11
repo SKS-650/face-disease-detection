@@ -1,151 +1,221 @@
-# Health History — redesigned
-import os, sys
+"""
+📜 Patient Health History — timeline with analytics.
+"""
+import os
+import sys
 import streamlit as st
 
-_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if _root not in sys.path:
-    sys.path.insert(0, _root)
+_frontend_dir = os.path.dirname(os.path.abspath(__file__))
+if _frontend_dir not in sys.path:
+    sys.path.insert(0, _frontend_dir)
 
 from styles import inject_global_css
+
 inject_global_css()
 
-from app.database.database import get_all_consultations
+# Import DB layer from project root
+_project_root = os.path.dirname(os.path.dirname(_frontend_dir))
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
+
+try:
+    from app.database.database import get_all_consultations
+    records = get_all_consultations()
+except Exception as e:
+    st.error(f"⚠️ Could not read database: {e}")
+    records = []
 
 # ── Hero ──────────────────────────────────────────────────────────────────────
 st.markdown("""
-<div class="hs-hero" style="padding:32px 36px">
-  <h1 style="font-size:1.9rem;margin:0 0 8px">📜 Patient Health History</h1>
-  <p style="margin:0;opacity:.85">
-    All AI consultations from this device — stored locally in SQLite.
-    No cloud upload. Full offline privacy.
-  </p>
+<div class="hs-hero hs-hero-violet" style="padding:36px 40px;">
+  <div class="hs-hero-badge">📜 &nbsp;Health Records</div>
+  <h1>📜 Patient Health History</h1>
+  <p>All AI consultations from this device — stored <b>locally in SQLite</b>.<br>
+  No cloud upload. Complete offline privacy. 🔒</p>
 </div>
 """, unsafe_allow_html=True)
 
-# ── Load data ─────────────────────────────────────────────────────────────────
-try:
-    records = get_all_consultations()
-except Exception as e:
-    st.error(f"Could not read database: {e}")
-    records = []
-
+# ── Computed stats ────────────────────────────────────────────────────────────
 total    = len(records)
-critical = sum(1 for r in records if r.get("urgency_level","").upper() == "CRITICAL")
-urgent   = sum(1 for r in records if r.get("urgency_level","").upper() == "URGENT")
-routine  = sum(1 for r in records if r.get("urgency_level","").upper() == "ROUTINE")
+critical = sum(1 for r in records if r.get("urgency_level", "").upper() == "CRITICAL")
+urgent   = sum(1 for r in records if r.get("urgency_level", "").upper() == "URGENT")
+routine  = sum(1 for r in records if r.get("urgency_level", "").upper() == "ROUTINE")
+avg_conf = (
+    round(sum(r.get("confidence_score") or 0 for r in records) / total * 100)
+    if total else 0
+)
 
-# ── Metrics row ───────────────────────────────────────────────────────────────
-m1, m2, m3, m4 = st.columns(4)
-for col, val, lbl, badge_cls in [
-    (m1, total,    "Total Consultations", "badge-blue"),
-    (m2, critical, "🔴 Critical",          "badge-red"),
-    (m3, urgent,   "🟡 Urgent",            "badge-yellow"),
-    (m4, routine,  "🟢 Routine",           "badge-green"),
+# ── Stats row ─────────────────────────────────────────────────────────────────
+s1, s2, s3, s4, s5 = st.columns(5)
+for col, icon, val, lbl, color in [
+    (s1, "📋", str(total),       "Total Consultations", "#0EA5E9"),
+    (s2, "🔴", str(critical),    "Critical Cases",      "#E11D48"),
+    (s3, "🟡", str(urgent),      "Urgent Cases",        "#D97706"),
+    (s4, "🟢", str(routine),     "Routine Cases",       "#059669"),
+    (s5, "🎯", f"{avg_conf}%",   "Avg Confidence",      "#7C3AED"),
 ]:
     with col:
         st.markdown(f"""
-        <div class="hs-stat-pill">
-          <div class="val" style="color:{'#DC2626' if '🔴' in lbl else '#B45309' if '�' in lbl else '#0EA5E9'}">
-            {val}
-          </div>
+        <div class="hs-stat" style="--accent-color:{color}">
+          <div class="icon">{icon}</div>
+          <div class="val" style="color:{color};">{val}</div>
           <div class="lbl">{lbl}</div>
         </div>
         """, unsafe_allow_html=True)
 
-st.markdown("<div style='margin-top:12px'></div>", unsafe_allow_html=True)
+st.markdown("<div style='margin-top:8px;'></div>", unsafe_allow_html=True)
 
 if not records:
     st.markdown("""
-    <div class="hs-card" style="text-align:center;padding:60px 20px">
-      <div style="font-size:3rem;margin-bottom:12px">📋</div>
-      <div style="color:#64748B;font-size:.95rem">
-        No consultations yet.<br>
-        Use <b>Symptom Checker</b> or <b>Voice Assistant</b> to get started.
+    <div class="hs-card" style="text-align:center;padding:64px 24px;">
+      <div style="font-size:3.5rem;margin-bottom:14px;">📋</div>
+      <div style="font-family:'Poppins',sans-serif;font-weight:700;color:#334155;
+                  margin-bottom:10px;">No Consultations Yet</div>
+      <div style="color:#94A3B8;font-size:.92rem;max-width:380px;margin:0 auto;">
+        Use the <b>🩺 Symptom Checker</b> or <b>🎙️ Voice Assistant</b>
+        to generate AI consultations — they will appear here automatically.
       </div>
     </div>
     """, unsafe_allow_html=True)
     st.stop()
 
-# ── Filters ───────────────────────────────────────────────────────────────────
-st.markdown('<p class="hs-section-title">🔍 Filter Records</p>', unsafe_allow_html=True)
+# ── Filter row ────────────────────────────────────────────────────────────────
+st.markdown('<div class="hs-section">🔍 Filter & Search</div>', unsafe_allow_html=True)
 
-fc1, fc2 = st.columns([2, 1])
+fc1, fc2, fc3 = st.columns([2, 2, 1])
 with fc1:
     urgency_filter = st.multiselect(
-        "Filter by urgency:",
+        "Filter by urgency level:",
         ["CRITICAL", "URGENT", "ROUTINE"],
         default=["CRITICAL", "URGENT", "ROUTINE"],
-        label_visibility="collapsed",
     )
 with fc2:
     search_term = st.text_input(
-        "Search condition:",
-        placeholder="e.g., Influenza, Fever…",
-        label_visibility="collapsed",
+        "Search by condition:",
+        placeholder="🔍 e.g., Influenza, Fever, Typhoid…",
+    )
+with fc3:
+    sort_order = st.selectbox(
+        "Sort by:",
+        ["🆕 Newest First", "🔴 Severity"],
     )
 
+# Apply filters
 filtered = [
     r for r in records
     if r.get("urgency_level", "ROUTINE").upper() in urgency_filter
     and (not search_term or search_term.lower() in r.get("ai_predicted_condition", "").lower())
 ]
 
-st.markdown(
-    f'<p class="hs-section-title">📅 Timeline — {len(filtered)} records</p>',
-    unsafe_allow_html=True,
-)
+# Sort
+if "Severity" in sort_order:
+    priority = {"CRITICAL": 0, "URGENT": 1, "ROUTINE": 2}
+    filtered.sort(key=lambda r: priority.get(r.get("urgency_level", "ROUTINE").upper(), 2))
 
-# ── Timeline entries ──────────────────────────────────────────────────────────
+# ── Result count badge ────────────────────────────────────────────────────────
+st.markdown(f"""
+<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
+  <span class="badge badge-sky">📅 {len(filtered)} records shown</span>
+  {('<span class="badge badge-amber">🔍 Filtered</span>' if len(filtered) < total else '')}
+</div>
+""", unsafe_allow_html=True)
+
+# ── URGENCY config ────────────────────────────────────────────────────────────
 URGENCY_CFG = {
-    "CRITICAL": ("#FEE2E2", "#DC2626", "🔴", "badge-red"),
-    "URGENT":   ("#FEF9C3", "#B45309", "🟡", "badge-yellow"),
-    "ROUTINE":  ("#D1FAE5", "#065F46", "🟢", "badge-green"),
+    "CRITICAL": {"bg": "#FFF1F2", "border": "#E11D48", "icon": "🔴", "badge": "badge-rose",   "bar": "bar-rose"},
+    "URGENT":   {"bg": "#FFFBEB", "border": "#D97706", "icon": "🟡", "badge": "badge-amber",  "bar": "bar-amber"},
+    "ROUTINE":  {"bg": "#ECFDF5", "border": "#059669", "icon": "🟢", "badge": "badge-emerald","bar": "bar-emerald"},
 }
 
+# ── Timeline entries ──────────────────────────────────────────────────────────
 for entry in filtered:
     urg = entry.get("urgency_level", "ROUTINE").upper()
-    bg, fg, icon, badge_cls = URGENCY_CFG.get(urg, URGENCY_CFG["ROUTINE"])
-    condition = entry.get("ai_predicted_condition", "Unknown")
-    ts = entry.get("timestamp", "—")
-    conf = entry.get("confidence_score") or 0.0
-    conf_pct = int(conf * 100)
+    cfg = URGENCY_CFG.get(urg, URGENCY_CFG["ROUTINE"])
+    condition  = entry.get("ai_predicted_condition", "Unknown")
+    ts         = entry.get("timestamp", "—")
+    conf       = entry.get("confidence_score") or 0.0
+    conf_pct   = int(conf * 100)
 
-    expanded = urg == "CRITICAL"
-    with st.expander(f"{icon} {ts}  ·  {condition}  ·  {urg}", expanded=expanded):
+    label = f"{cfg['icon']} {ts}  ·  **{condition}**  ·  {urg}"
+    with st.expander(label, expanded=(urg == "CRITICAL")):
         d1, d2 = st.columns(2)
+
         with d1:
             st.markdown(f"""
-            <div style="font-size:.9rem">
-              <div style="margin-bottom:6px"><b>Condition:</b> {condition}</div>
-              <div style="margin-bottom:6px">
-                <b>Confidence:</b>
-                <div class="conf-bar-wrap" style="margin-top:4px">
-                  <div class="conf-bar-fill" style="width:{conf_pct}%;
-                    background:{'#EF4444' if urg=='CRITICAL' else '#F59E0B' if urg=='URGENT' else '#10B981'}">
-                  </div>
-                </div>
-                <span style="font-size:.8rem;color:#64748B">{conf_pct}%</span>
+            <div class="hs-card {
+                'hs-card-grad-rose' if urg=='CRITICAL' else
+                'hs-card-grad-amber' if urg=='URGENT' else
+                'hs-card-grad-emerald'
+            }" style="padding:16px 18px;">
+              <div style="font-size:.72rem;font-weight:700;color:{cfg['border']};
+                          text-transform:uppercase;letter-spacing:.08em;margin-bottom:8px;">
+                🏥 Condition
               </div>
-              <div><b>Urgency:</b>
-                <span class="badge {badge_cls}">{icon} {urg}</span>
+              <div style="font-family:'Poppins',sans-serif;font-weight:800;font-size:1.1rem;
+                          color:#0F172A;margin-bottom:12px;">{condition}</div>
+
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+                <span class="badge {cfg['badge']}">{cfg['icon']} {urg}</span>
+                <span class="badge badge-sky">🎯 {conf_pct}% Confidence</span>
               </div>
-            </div>
-            """, unsafe_allow_html=True)
-        with d2:
-            syms = entry.get("translated_symptoms") or "—"
-            notes = entry.get("input_transcript") or "—"
-            st.markdown(f"""
-            <div style="font-size:.9rem">
-              <div style="margin-bottom:6px"><b>Symptoms:</b> {syms}</div>
-              <div><b>Notes:</b> {notes}</div>
+
+              <div style="font-size:.78rem;color:#64748B;margin-bottom:5px;font-weight:600;">
+                Confidence
+              </div>
+              <div class="bar-wrap">
+                <div class="{cfg['bar']}" style="width:{conf_pct}%;"></div>
+              </div>
+              <div style="font-size:.72rem;color:#94A3B8;margin-top:3px;text-align:right;">
+                {conf_pct}%
+              </div>
             </div>
             """, unsafe_allow_html=True)
 
+        with d2:
+            syms  = entry.get("translated_symptoms") or "—"
+            notes = entry.get("input_transcript") or "—"
+            st.markdown(f"""
+            <div class="hs-card hs-card-grad-sky" style="padding:16px 18px;">
+              <div style="font-size:.72rem;font-weight:700;color:#0EA5E9;
+                          text-transform:uppercase;letter-spacing:.08em;margin-bottom:8px;">
+                🩺 Reported Symptoms
+              </div>
+              <div style="color:#334155;font-size:.9rem;margin-bottom:12px;">{syms}</div>
+
+              <div style="font-size:.72rem;font-weight:700;color:#0EA5E9;
+                          text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">
+                📝 Notes / Transcript
+              </div>
+              <div style="color:#64748B;font-size:.88rem;font-style:italic;">{notes}</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        # Advice
         advice = entry.get("medical_advice") or "—"
         st.markdown(f"""
-        <div style="background:#F8FAFC;border-radius:8px;padding:10px 14px;
-                    margin-top:10px;font-size:.88rem;color:#475569">
-          <b>💊 Advice:</b> {advice}
+        <div style="background:linear-gradient(135deg,#F8FAFC,#F0F9FF);
+                    border:1px solid #BFDBFE;border-radius:10px;
+                    padding:12px 16px;margin-top:8px;">
+          <span style="font-weight:700;color:#0EA5E9;font-size:.85rem;">
+            💊 Medical Advice:
+          </span>
+          <span style="color:#334155;font-size:.88rem;margin-left:6px;">{advice}</span>
+        </div>
+        <div style="font-size:.74rem;color:#94A3B8;margin-top:8px;display:flex;
+                    align-items:center;gap:6px;">
+          🔒 Stored locally in <code>healthcare.db</code> — no data leaves this device.
         </div>
         """, unsafe_allow_html=True)
-        st.caption("🔒 Stored locally in healthcare.db — no data leaves this device.")
+
+# ── Export hint ───────────────────────────────────────────────────────────────
+if records:
+    st.markdown("""
+    <div class="alert-info" style="margin-top:8px;">
+      💡 <b>Export:</b> The SQLite database is at
+      <code>app/database/healthcare.db</code> — you can open it with
+      <a href="https://sqlitebrowser.org/" target="_blank">DB Browser for SQLite</a>.
+    </div>
+    """, unsafe_allow_html=True)
+
+# ── Footer ────────────────────────────────────────────────────────────────────
+st.markdown('<div class="hs-footer">🔒 All health records stored locally — zero cloud dependency.</div>', unsafe_allow_html=True)
