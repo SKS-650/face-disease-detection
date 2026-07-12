@@ -333,15 +333,22 @@ python run.py --frontend    # UI only   → http://localhost:8501
 
 | Mode | Description |
 |------|-------------|
-| **GPT-4o** | Full medical reasoning, Nepali/English, 700-token responses |
+| **GPT-4o** | Full medical reasoning, Nepali/English, 800-token responses |
 | **GPT-3.5-Turbo** | Faster, lower cost, same medical system prompt |
-| **Offline Fallback** | 12-condition keyword knowledge base (Fever, Cough, Snake Bite, Malaria, Typhoid, Diarrhea, Chest Pain, Breathing, Paracetamol dosage, Dehydration, Headache, Vomiting) |
+| **Offline Knowledge Base** | **94-entry** keyword KB covering 17 medical categories — no internet required |
 
 The system prompt (`SYSTEM_PROMPT` in `chat_service.py`) is tuned for:
 - Responding in the user's language (Nepali or English auto-detected)
-- Structuring answers as: Explanation → First-aid → When to seek help → Emergency numbers
+- Structuring answers as: Explanation → Home care → When to seek help → Emergency numbers
 - Prioritising generic medicine names and locally available treatments
 - Never diagnosing definitively — always qualifying with "may be" / "common causes include"
+
+**Additional chat improvements (latest):**
+- `GET /api/v1/chat/status` endpoint — frontend polls every 10s to show GPT / offline badge
+- `is_gpt: bool` field in `ChatResponse` so the UI correctly labels GPT vs offline answers
+- Lazy API key retry — if `OPENAI_API_KEY` is added while the server is running, it is picked up on the next request without restart
+- `secrets.env` is loaded by `main.py` before any route import, fixing the key-never-loaded root cause
+- Offline KB priority ordering: emergency/specific diseases match before generic symptoms
 
 ---
 
@@ -635,7 +642,7 @@ Two-tab interface: **Quick Select** (flat multiselect) and **Browse by Category*
 Upload (JPG/PNG/WEBP) or camera capture mode. Sends image bytes to `/api/v1/skin/analyze`. Displays MobileNetV3 result with urgency badge, confidence bar, and care steps. Shows a demo result with offline fallback. Includes a 6-condition reference guide and model architecture expander.
 
 ### 💬 AI Health Chat (`ai_chat.py`)
-Three-column layout: chat window (scrollable `st.container`), control panel (language selector, model selector, session stats), and quick-suggestion buttons for 8 common health queries. Sends to `/api/v1/chat`. Falls back to a built-in 10-condition offline knowledge base when backend is unreachable. Chat history maintained in `st.session_state`.
+Three-column layout: chat window (scrollable `st.container` with `st.chat_message`), control panel (language selector, model selector, session stats, engine status badge), and 10 quick-suggestion buttons. Polls `/api/v1/chat/status` every 10 seconds to display GPT ✅ / offline 📴 / backend-down ⚠️ status bar. Falls back to a built-in **94-entry offline knowledge base** when backend is unreachable. Markdown rendered natively via `st.markdown` inside `st.chat_message` — no broken HTML. Chat history maintained in `st.session_state`.
 
 ### 🎙️ Voice Assistant (`voice_assistant.py`)
 Visual 4-step pipeline indicator (Record → Transcribe → Analyse → Respond). Supports both live mic recording (via `streamlit-mic-recorder`) and file upload. Sends audio to `/api/v1/voice/process`. Displays transcription, translation, detected symptoms as badge chips, Nepali AI advice, and audio playback if gTTS is available. Includes a Nepali common-phrase reference card.
@@ -663,9 +670,15 @@ The following bugs were identified and resolved during development:
 | 4 | `emergency_routes.py` crashes on startup without `.pkl` files | `emergency_routes.py` | Wrapped engine init in `_make_engine()` with `try/except` |
 | 5 | `_offline_reply()` called before definition | `ai_chat.py` | Moved function to top of file, before first use |
 | 6 | Empty dashboard — content after `pg.run()` never executes | `home.py` | Moved all dashboard content to new `dashboard.py`; `home.py` is now a pure router |
-| 7 | Multiple logos stacking in sidebar | `home.py` | Removed `st.sidebar` calls from router (re-executes on every nav); brand rendered via CSS `::before`/`::after` pseudo-elements |
+| 7 | Multiple logos stacking in sidebar on every page nav | `home.py` | Removed all `st.sidebar` calls from router; brand rendered via CSS `::before`/`::after` pseudo-elements |
 | 8 | Pydantic `model_used` namespace warning | `chat_routes.py` | Added `model_config = {"protected_namespaces": ()}` to `ChatResponse` |
 | 9 | Missing `models/` subdirectories | — | Created `models/disease_prediction/`, `models/skin_detection/`, `models/emergency_detection/` stubs |
+| 10 | `OPENAI_API_KEY` never loaded — GPT always fell back to offline | `main.py` + `chat_service.py` | `main.py` now calls `load_dotenv("config/secrets.env")` before any route import; `chat_service.py` also loads it independently and retries lazily on first request |
+| 11 | Markdown `**bold**` rendered as broken HTML in chat | `ai_chat.py` | Replaced manual HTML rendering with `st.chat_message()` + `st.markdown()` — Streamlit renders markdown natively |
+| 12 | `st.chat_input` inside height-constrained container | `ai_chat.py` | Moved `st.chat_input` outside the scrollable container (required by Streamlit) |
+| 13 | No GPT/offline status visible to user | `ai_chat.py` + `chat_routes.py` | Added `GET /api/v1/chat/status` endpoint + colour-coded status bar + engine badge in UI |
+| 14 | Offline KB keyword priority — "typhoid fever" matched generic "fever" entry | `chat_service.py` | Reordered KB: specific diseases and emergencies now appear before generic symptom entries |
+| 15 | Offline KB too small — only 16 entries for entire app | `chat_service.py` | Expanded to **94 entries** across 17 medical categories covering 100+ health topics |
 
 ---
 
@@ -690,7 +703,7 @@ When the backend is unavailable or `OFFLINE_MODE=true`, each feature degrades gr
 
 | Feature | Offline Behaviour |
 |---------|------------------|
-| 💬 AI Chat | 12-condition keyword knowledge base (fever, cough, snake bite, malaria, typhoid, diarrhea, chest pain, breathing, headache, vomiting, dehydration, paracetamol dosage) |
+| 💬 AI Chat | **94-entry** keyword knowledge base across 17 categories (see Offline KB section below) |
 | 🩺 Symptom Checker | Local heuristic rules (5 condition patterns based on symptom combinations) |
 | 🔬 Skin Analyzer | Demo result using image byte-length modulo class count |
 | 🎙️ Voice Assistant | Backup Nepali phrases + hardcoded consultation response |
@@ -700,7 +713,40 @@ When the backend is unavailable or `OFFLINE_MODE=true`, each feature degrades gr
 
 ---
 
-## 🚑 Emergency Numbers (Nepal)
+## 🧠 Offline Knowledge Base — 94 Entries
+
+The `OFFLINE_KB` in `chat_service.py` is the fallback engine used when GPT is unavailable.
+It covers **94 topics across 17 medical categories**, all with structured, emoji-rich responses
+that include home care steps, when-to-seek-help thresholds, and Nepal emergency numbers.
+
+| Category | Count | Topics |
+|----------|-------|--------|
+| 🚨 Emergencies | 10 | Snake Bite, Chest Pain, Breathing Difficulty, Choking, CPR, Drowning, Heat Stroke, Hypothermia, Electric Shock, Meningitis |
+| 🦟 Infections & Tropical | 9 | Malaria, Typhoid, Dengue, TB, Kala-Azar, Cholera, Rabies/Animal Bite, Pneumonia, UTI |
+| 🌡️ Common Symptoms | 5 | Fever, Cough, Headache, Diarrhea, Vomiting |
+| 🤧 Respiratory | 2 | Cold/Flu, Sore Throat, Asthma |
+| 🫀 Digestive | 5 | Stomach Pain, Constipation, Acidity/GERD, Food Poisoning, Worms |
+| 🩹 Injuries | 5 | Wounds/Cuts/Bleeding, Burns, Fractures, Eye Problems, Ear Problems |
+| 🧴 Skin Conditions | 5 | Rash/Hives, Scabies/Lice, Eczema, Fungal Infection, Wound Infection |
+| 👶 Children's Health | 5 | Child Fever, Seizures/Convulsions, Child Diarrhea, Malnutrition, Newborn Care |
+| 💙 Mental Health | 4 | Depression/Anxiety, Suicide/Crisis Support, Alcohol Abuse, Insomnia |
+| 🤱 Women's Health | 4 | Period Pain, Breastfeeding, Reproductive Health, Family Planning |
+| ❤️ Chronic & Systemic | 9 | Hypertension, Diabetes, Stroke, Thyroid, Palpitations, Oedema, Kidney Stones, Jaundice, Asthma |
+| 🦴 Musculoskeletal | 5 | Back Pain, Joint Pain, Muscle Pain, Neck Pain, Dizziness/Vertigo |
+| 🦷 Oral & Other | 2 | Toothache, Mouth Ulcers |
+| 🥗 Nutrition | 4 | Vitamins/Anaemia, ORS Preparation, Loss of Appetite, Weight Management |
+| 💊 Medicines | 4 | Paracetamol, Ibuprofen, Antibiotics (safe use guide), Antacids |
+| 💉 Prevention | 5 | Vaccines/EPI Schedule, Handwashing, Mosquito Prevention, Smoking Cessation, Exercise |
+| 🏔️ Environment & Disasters | 3 | Earthquake, Flood/Landslide, Altitude Sickness |
+| � General | 4 | Healthy Lifestyle, First Aid Kit, Health Checkups, Emergency Numbers |
+
+**Design principles of the KB:**
+- **Priority ordering** — Emergencies and specific diseases (snake bite, typhoid, dengue) are checked before generic symptoms (fever, cough) to prevent false matches
+- **Bilingual keywords** — Every entry includes English, Nepali (Devanagari), and romanised Nepali keywords
+- **Structured responses** — Each answer follows: condition overview → numbered home-care steps → when to seek help → emergency number
+- **Nepal-specific** — References local health posts, Jeevan Jal ORS, Nepal emergency numbers (102/112/1166), and free government services
+
+---
 
 | Service | Number |
 |---------|--------|
