@@ -45,8 +45,11 @@ app.add_middleware(
 def startup_event():
     initialize_database_matrix()
 
-# Serves static sound arrays (.mp3 responses) over network ports 
-app.mount("/static", StaticFiles(directory="app/static"), name="static")
+# Serves generated audio responses regardless of the process working directory.
+static_directory = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "static")
+)
+app.mount("/static", StaticFiles(directory=static_directory), name="static")
 
 # 🔗 Integrated Routers Matching your workspace structural matrix
 app.include_router(disease_routes.router, prefix="/api/v1/disease", tags=["Disease Analysis"])
